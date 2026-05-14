@@ -1,24 +1,15 @@
 import { type Page, type Locator, expect } from '@playwright/test';
 
-/**
- * Page Object для страницы логина Element Web.
- *
- * Использует устойчивые локаторы: роли (role), placeholder-тексты,
- * aria-атрибуты. Избегает привязки к нестабильным CSS-классам.
- */
+
 export class LoginPage {
   readonly page: Page;
 
-  /** Поле ввода имени пользователя */
   readonly usernameInput: Locator;
 
-  /** Поле ввода пароля */
   readonly passwordInput: Locator;
 
-  /** Кнопка «Sign in» */
   readonly signInButton: Locator;
 
-  /** Ссылка «Edit» для смены homeserver */
   readonly editHomeserverLink: Locator;
 
   constructor(page: Page) {
@@ -29,32 +20,44 @@ export class LoginPage {
     this.editHomeserverLink = page.getByRole('link', { name: /edit/i });
   }
 
-  /**
-   * Переход на страницу логина.
-   * Дожидается загрузки формы.
-   */
-  async goto(): Promise<void> {
-    await this.page.goto('/#/login', { waitUntil: 'domcontentloaded' });
+
+  async open(baseUrl: string): Promise<void> {
+    await this.page.goto(`${baseUrl}/#/login`, { waitUntil: 'domcontentloaded' });
     await this.usernameInput.waitFor({ state: 'visible', timeout: 30_000 });
   }
 
-  /**
-   * Выполняет вход с указанными учётными данными.
-   * Дожидается завершения логина — появления основного интерфейса.
-   */
+
+  async ensureHomeserver(homeserverUrl: string): Promise<void> {
+    await this.editHomeserverLink.click();
+
+    const homeserverInput = this.page.getByRole('textbox', { name: /homeserver/i });
+    await homeserverInput.waitFor({ state: 'visible', timeout: 10_000 });
+    await homeserverInput.clear();
+    await homeserverInput.fill(homeserverUrl);
+
+    const continueButton = this.page.getByRole('button', { name: /continue/i });
+    await continueButton.click();
+
+    await this.usernameInput.waitFor({ state: 'visible', timeout: 15_000 });
+  }
+
+
   async login(username: string, password: string): Promise<void> {
     await this.usernameInput.fill(username);
     await this.passwordInput.fill(password);
     await this.signInButton.click();
 
-    // Ожидаем, что после логина появится основной интерфейс мессенджера.
-    // Element Web показывает список комнат; ждём появления поиска комнат
-    // или заголовка, сигнализирующего об успешном входе.
     await this.page.waitForURL(/\/#\/home|#\/room/, { timeout: 30_000 }).catch(() => {
-      // Fallback: ждём исчезновения формы логина
     });
+  }
 
-    // Дополнительная проверка: кнопка логина должна исчезнуть
+
+  async expectLoggedIn(): Promise<void> {
     await expect(this.signInButton).toBeHidden({ timeout: 30_000 });
+
+    const mainUI = this.page.getByRole('search').or(
+      this.page.getByRole('navigation')
+    );
+    await expect(mainUI.first()).toBeVisible({ timeout: 15_000 });
   }
 }

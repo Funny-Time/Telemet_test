@@ -16,10 +16,8 @@ PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}
 
 ### Заголовки
 
-| Заголовок | Значение | Обязательность |
-|-----------|----------|----------------|
-| `Authorization` | `Bearer <access_token>` | Обязательный |
-| `Content-Type` | `application/json` | Обязательный |
+| `Authorization` | `Bearer <access_token>`
+| `Content-Type` | `application/json`
 
 `access_token` получается при логине через `POST /_matrix/client/v3/login`.
 
@@ -28,15 +26,13 @@ PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}
 ```json
 {
   "msgtype": "m.text",
-  "body": "Hello, Matrix!"
+  "body": "Hello!"
 }
 ```
 
 **Ключевые поля:**
-- `msgtype` (обязательное) — тип сообщения. Для обычного текста: `"m.text"`. Другие варианты: `"m.image"`, `"m.file"`, `"m.notice"` и т.д.
-- `body` (обязательное) — текст сообщения. Строка, может содержать Unicode-символы.
-- `format` (опциональное) — формат тела, например `"org.matrix.custom.html"` для HTML-сообщений.
-- `formatted_body` (опциональное) — HTML-представление сообщения (используется совместно с `format`).
+- `msgtype` — тип сообщения. Для обычного текста: `"m.text"`.
+- `body` — текст сообщения. Строка, может содержать Unicode-символы.
 
 ---
 
@@ -50,27 +46,17 @@ PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}
 }
 ```
 
-- `event_id` — глобально уникальный идентификатор созданного события. Это минимально необходимое поле для клиента, чтобы считать, что сообщение принято сервером. Клиент использует `event_id` для отслеживания статуса доставки и синхронизации ленты.
+- `event_id` — уникальный идентификатор события. Это минимально необходимое поле для клиента, чтобы считать, что сообщение принято сервером. Клиент использует `event_id` для отслеживания статуса доставки и синхронизации ленты.
 
-### Несуществующая комната — HTTP 403 или 404
+### Несуществующая комната — HTTP 404
 
-**Вариант 1 (пользователь не является членом комнаты):**
-```json
-{
-  "errcode": "M_FORBIDDEN",
-  "error": "User @user:matrix.org is not in the room."
-}
-```
-
-**Вариант 2 (комната не существует):**
 ```json
 {
   "errcode": "M_NOT_FOUND",
   "error": "Room not found."
 }
 ```
-
-> На практике спецификация Matrix возвращает `M_FORBIDDEN` в обоих случаях, чтобы не раскрывать информацию о существовании комнат (privacy by design). Код ответа — 403.
+Этот ответ можно возвращать так же в случае, если комната есть, но к ней нет доступа, чтобы не раскрывать информацию.
 
 ### Невалидный или отсутствующий токен — HTTP 401
 
@@ -79,7 +65,7 @@ PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}
 {
   "errcode": "M_UNKNOWN_TOKEN",
   "error": "Unknown access token.",
-  "soft_logout": false
+  "soft_logout": true
 }
 ```
 
@@ -90,9 +76,6 @@ PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}
   "error": "Missing access token."
 }
 ```
-
-- `soft_logout` — подсказка клиенту: при `true` можно предложить повторный вход без потери локальных данных; при `false` — рекомендуется полный logout.
-
 ---
 
 ## 3. Проверка идемпотентности (txnId)
@@ -107,7 +90,7 @@ PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/test_txn_42
 Authorization: Bearer <token>
 Content-Type: application/json
 
-{"msgtype": "m.text", "body": "Idempotency check"}
+{"msgtype": "m.text", "body": "Check message"}
 ```
 Фиксируем `event_id` из ответа (например, `"$abc123:matrix.org"`).
 
@@ -117,24 +100,48 @@ PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/test_txn_42
 Authorization: Bearer <token>
 Content-Type: application/json
 
-{"msgtype": "m.text", "body": "Idempotency check"}
+{"msgtype": "m.text", "body": "Check message"}
 ```
 Проверки:
-- HTTP-код ответа: **200** (не ошибка).
-- `event_id` в ответе **совпадает** с полученным на шаге 1.
+- HTTP-код ответа: 200
+- `event_id` в ответе совпадает с полученным при первом запросе.
+- в ленте одно сообщение
 
-**Шаг 3. Верификация через историю комнаты:**
+**Шаг 3. Повторный запрос (тот же txnId, тот же roomId) с другим телом:**
 ```
-GET /_matrix/client/v3/rooms/{roomId}/messages?dir=b&limit=10
+PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/test_txn_42
 Authorization: Bearer <token>
+Content-Type: application/json
+
+{"msgtype": "m.text", "body": "Message2"}
 ```
 Проверки:
-- В ответе присутствует **ровно одно** событие с `event_id` равным `"$abc123:matrix.org"`.
-- Текст тела этого события: `"Idempotency check"`.
-- Нет дубликатов с другим `event_id`, но тем же текстом и временной меткой.
+- HTTP-код ответа: 200
+- `event_id` в ответе совпадает с полученным при первом запросе.
+- в ленте одно первое сообщение
 
-### Дополнительные проверки идемпотентности
+**Шаг 4. Повторный запрос с другим `txnId` и первоначальным текстом сообщения:**
+```
+PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/test_txn_99
+Authorization: Bearer <token>
+Content-Type: application/json
 
-- Повторный запрос с тем же `txnId`, но **другим текстом тела** — ожидается возврат оригинального `event_id`, а текст сообщения в комнате остаётся прежним (сервер использует закэшированный результат).
-- Использование того же `txnId` в **другой комнате** — должно создать новое сообщение (идемпотентность привязана к паре `txnId` + `roomId` + `userId`).
-- Повторный запрос через длительный период (>24 ч) — поведение зависит от реализации сервера; спецификация рекомендует хранить `txnId`-кэш, но не гарантирует бесконечное хранение.
+{"msgtype": "m.text", "body": "Check message"}
+```
+Проверки:
+- HTTP-код ответа: 200
+- новый `event_id` в ответе
+- в ленте два сообщение
+
+**Шаг 5. Повторный запрос с изначальным `txnId` и первоначальным текстом сообщения спустя 24 часа:**
+```
+PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/test_txn_42
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"msgtype": "m.text", "body": "Check message"}
+```
+Проверки:
+- HTTP-код ответа: 200
+- новый `event_id` в ответе
+- в ленте два сообщение
