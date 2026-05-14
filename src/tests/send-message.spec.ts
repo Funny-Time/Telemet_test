@@ -2,65 +2,69 @@ import { test, expect } from '@playwright/test';
 import { LoginPage } from '../pages/login.page';
 import { RoomPage } from '../pages/room.page';
 
-/**
- * E2E-тест: отправка текстового сообщения в Element Web.
- *
- * Сценарий:
- * 1. Логин в веб-клиент.
- * 2. Открытие существующей комнаты.
- * 3. Отправка текстового сообщения.
- * 4. Проверка, что сообщение отображается в ленте.
- *
- * Переменные окружения (задаются через .env или CI):
- *   MATRIX_USERNAME — имя пользователя
- *   MATRIX_PASSWORD — пароль
- *   MATRIX_ROOM_NAME — название комнаты для теста
- */
 
-// Тестовые данные из окружения
-const USERNAME = process.env.MATRIX_USERNAME || 'test_user';
-const PASSWORD = process.env.MATRIX_PASSWORD || 'test_password';
-const ROOM_NAME = process.env.MATRIX_ROOM_NAME || 'Test Room';
+const env = {
+  baseUrl: process.env.ELEMENT_BASE_URL || 'https://app.element.io',
+  homeserverUrl: process.env.HOMESERVER_URL || 'https://matrix.org',
+  user: process.env.MATRIX_USERNAME || 'test_user',
+  password: process.env.MATRIX_PASSWORD || 'test_password',
+  roomId: process.env.MATRIX_ROOM_ID || '',
+  roomName: process.env.MATRIX_ROOM_NAME || 'Test Room',
+};
 
-test.describe('Отправка текстового сообщения', () => {
+test.describe('web client — отправка текстового сообщения', () => {
+  test('пользователь видит своё сообщение в ленте после отправки', async ({ page }) => {
+    const login = new LoginPage(page);
+    const room = new RoomPage(page);
 
-  test('Пользователь отправляет сообщение и видит его в ленте', async ({ page }) => {
-    const loginPage = new LoginPage(page);
-    const roomPage = new RoomPage(page);
+    await login.open(env.baseUrl);
+    await login.ensureHomeserver(env.homeserverUrl);
+    await login.login(env.user, env.password);
+    await login.expectLoggedIn();
 
-    // Генерируем уникальный текст сообщения с временной меткой,
-    // чтобы точно идентифицировать именно наше сообщение в ленте
-    const messageText = `Hello, Matrix! [${Date.now()}]`;
+    if (env.roomId) {
+      await room.openRoomById(env.roomId);
+    } else {
+      await room.openRoomByName(env.roomName);
+    }
 
-    // --- Шаг 1: Логин ---
-    await test.step('Логин в Element Web', async () => {
-      await loginPage.goto();
-      await loginPage.login(USERNAME, PASSWORD);
-    });
+    const messageText = `QA autotest ${new Date().toISOString()} — ${Math.random()
+      .toString(36)
+      .slice(2, 8)}`;
 
-    // --- Шаг 2: Закрытие всплывающих диалогов (если есть) ---
-    await test.step('Закрытие диалогов после логина', async () => {
-      await roomPage.dismissDialogsIfAny();
-    });
+    await room.sendMessage(messageText);
+    await room.expectMessageDelivered(messageText);
+  });
 
-    // --- Шаг 3: Открытие комнаты ---
-    await test.step(`Открытие комнаты «${ROOM_NAME}»`, async () => {
-      await roomPage.openRoomByName(ROOM_NAME);
-    });
+  test('два последовательных сообщения попадают в ленту в правильном порядке', async ({ page }) => {
+    const login = new LoginPage(page);
+    const room = new RoomPage(page);
 
-    // --- Шаг 4: Отправка сообщения ---
-    await test.step('Отправка текстового сообщения', async () => {
-      await roomPage.sendMessage(messageText);
-    });
+    await login.open(env.baseUrl);
+    await login.ensureHomeserver(env.homeserverUrl);
+    await login.login(env.user, env.password);
+    await login.expectLoggedIn();
 
-    // --- Шаг 5: Проверка отображения ---
-    await test.step('Проверка: сообщение видно в ленте', async () => {
-      await roomPage.expectMessageVisible(messageText);
-    });
+    if (env.roomId) {
+      await room.openRoomById(env.roomId);
+    } else {
+      await room.openRoomByName(env.roomName);
+    }
 
-    // --- Шаг 6: Дополнительная проверка содержимого последнего сообщения ---
-    await test.step('Проверка: последнее сообщение содержит отправленный текст', async () => {
-      await roomPage.expectLastMessageContains(messageText);
-    });
+    const stamp = Date.now();
+    const first = `QA #1 ${stamp}`;
+    const second = `QA #2 ${stamp}`;
+
+    await room.sendMessage(first);
+    await room.expectMessageVisible(first);
+
+    await room.sendMessage(second);
+    const secondLocator = await room.expectMessageVisible(second);
+
+    const firstBox = await page.getByText(first, { exact: true }).first().boundingBox();
+    const secondBox = await secondLocator.boundingBox();
+    expect(firstBox).not.toBeNull();
+    expect(secondBox).not.toBeNull();
+    expect(secondBox!.y).toBeGreaterThan(firstBox!.y);
   });
 });
